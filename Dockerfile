@@ -1,7 +1,7 @@
 # The build context is the checked-out upstream release, not this repository.
-# 24-slim is intentionally refreshed on each new candidate; the image version
+# 24-trixie-slim is refreshed on each new candidate; the image version
 # is published only after the resulting candidate has passed tests and scan.
-FROM node:24-slim AS build
+FROM node:24-trixie-slim AS build
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
@@ -9,12 +9,12 @@ COPY tsconfig.json ./
 COPY src/ ./src/
 RUN npm run build
 
-FROM node:24-slim AS production-deps
+FROM node:24-trixie-slim AS production-deps
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
 
-FROM node:24-slim AS runtime
+FROM node:24-trixie-slim AS runtime
 ENV NODE_ENV=production
 ENV SSH_MCP_DISABLE_MAIN=0
 WORKDIR /app
