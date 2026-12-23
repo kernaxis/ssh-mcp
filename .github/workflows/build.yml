@@ -90,7 +90,13 @@ jobs:
           persist-credentials: false
       - name: Record the exact upstream commit
         id: source
-        run: echo "sha=$(git -C upstream rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          actual=$(node -p "require('./upstream/package.json').version")
+          [[ "$actual" == "$VERSION" ]] || { echo '::error::Release tag and package version disagree'; exit 1; }
+          echo "sha=$(git -C upstream rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Determine whether the immutable image exists
         id: existing
         env:
@@ -132,7 +138,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ./upstream
-          file: ./upstream/Dockerfile
+          file: ./Dockerfile
           platforms: linux/amd64
           load: true
           pull: true

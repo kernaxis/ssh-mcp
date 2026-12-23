@@ -2,7 +2,7 @@
 
 Unofficial Docker image for [tufantunc/ssh-mcp](https://github.com/tufantunc/ssh-mcp), an MCP server providing controlled SSH access to remote hosts.
 
-The image is built from upstream stable releases using their Dockerfile. It currently supports **Linux amd64**. Consult the [upstream documentation](https://github.com/tufantunc/ssh-mcp#readme) for available tools, configuration, SSH authentication and security policies.
+The image packages upstream stable releases using this repository's Dockerfile and contains production dependencies only. It currently supports **Linux amd64**. Consult the [upstream documentation](https://github.com/tufantunc/ssh-mcp#readme) for available tools, configuration, SSH authentication and security policies.
 
 ## Get the image
 
@@ -41,6 +41,6 @@ SSH host key verification, host profiles, credentials and command approval are c
 
 ## Project status
 
-This is an independently maintained image; it is not published by the upstream author. The builder checks stable upstream releases daily and scans the image before publication. A failed scan blocks publication. The release-specific upstream Dockerfile pins its base image, so rescanning an existing release does not update that base.
+This is an independently maintained image; it is not published by the upstream author. The builder checks stable upstream releases daily and scans the image before publication. A failed scan blocks publication. Rescanning an already published version does not update its contents.
 
 For the build and publishing workflow, see [maintainer documentation](docs/maintainers.md).
