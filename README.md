@@ -1,38 +1,35 @@
-# SSH MCP container builder
+# SSH MCP Docker image
 
-Unofficial container builds of [tufantunc/ssh-mcp](https://github.com/tufantunc/ssh-mcp).
-The upstream stable release and its Dockerfile are checked out and built by GitHub Actions;
-this repository does not change the application. Only `linux/amd64` is currently supported.
+Unofficial Docker image for [tufantunc/ssh-mcp](https://github.com/tufantunc/ssh-mcp), an MCP server providing controlled SSH access to remote hosts.
 
-The workflow checks upstream daily, on main pushes, and on manual dispatch. The optional
-manual version must be a stable upstream release. PRs test and scan but never publish.
-New candidates are smoke-tested over HTTP/MCP and scanned with the shared Grype policy
-before publication. Existing GHCR version tags are pulled, checked against the upstream
-commit label, and rescanned; they are not rebuilt or overwritten by this workflow.
-`latest` tracks the latest upstream stable release that passes the gate.
+The image is built from upstream stable releases using their Dockerfile. It currently supports **Linux amd64**. Consult the [upstream documentation](https://github.com/tufantunc/ssh-mcp#readme) for available tools, configuration, SSH authentication and security policies.
 
-The upstream Dockerfile pins its Node base by digest. A daily rescan can find new
-vulnerabilities, but a rebuild of the same upstream release does **not** update that base.
-If the scan fails, publication and promotion stop; review upstream updates and the report.
+## Get the image
 
-Images: `ghcr.io/kernaxis/ssh-mcp:X.Y.Z` and `ghcr.io/kernaxis/ssh-mcp:latest`.
-Check package visibility after the first publish; public repository visibility does not
-automatically guarantee public package access. Pin the version and digest for deployment.
+```bash
+docker pull ghcr.io/kernaxis/ssh-mcp:latest
+```
 
-Docker Hub mirroring is optional. Configure repository secrets `DOCKERHUB_USERNAME` and
-`DOCKERHUB_TOKEN`; optionally configure `DOCKERHUB_REPOSITORY_NAME` as `owner/name`.
-When absent, the mirror defaults to `DOCKERHUB_USERNAME/ssh-mcp`. If only one credential
-is present the job fails. GHCR is published first, so a Docker Hub failure can leave a
-partial publication; rerunning the workflow pulls and rescans the GHCR image before retry.
-The mirror action may update an existing Docker Hub tag; configure Docker Hub tag
-immutability separately if required.
+You can select a published version instead of `latest`:
 
-The scheduled job calls GitHub's workflow enable endpoint, following kernaxis/caddy, to
-reduce the risk of scheduled workflows being disabled after inactivity. This is not a
-guarantee against GitHub scheduling delays, actor changes, or a workflow already disabled.
-Monitor Actions and manually re-enable a disabled workflow if necessary.
+```bash
+docker pull ghcr.io/kernaxis/ssh-mcp:2.35.0
+```
 
-Upstream runs as UID 65532 and defaults to stdio. Its HTTP mode needs a bearer token,
-appropriate bind address, a valid config with restrictive permissions, and a compatible
-MCP client. See upstream documentation for deployment, security and authentication.
-The included tests do not prove compatibility with a particular ChatGPT tunnel or client.
+See [available package versions](https://github.com/kernaxis/ssh-mcp/pkgs/container/ssh-mcp). Pin a version and digest if you need to control exactly which image runs.
+
+## Run
+
+The image keeps upstream's entrypoint and defaults to MCP over **stdio**. It runs as UID `65532` and expects its configuration at `/home/appuser/.config/ssh-mcp/config.toml`.
+
+Create your configuration as described in the [upstream quick start](https://github.com/tufantunc/ssh-mcp#quick-start), and make it and any SSH credentials readable by UID `65532`. Upstream requires restrictive permissions: configuration directories `0700` and the configuration file `0600`. Mount configuration and keys read-only where possible. Starting without configuration allows MCP discovery but refuses host operations.
+
+For remote clients, the image also supports **Streamable HTTP**. Upstream requires a bearer token in HTTP mode and listens on `127.0.0.1` by default. In Docker, access from outside the container requires an appropriate bind address, port and network configuration. The token is passed as a command-line argument in upstream's documented configuration and may be visible through process or container inspection. Put TLS and access controls in place, and consult the [upstream HTTP documentation](https://github.com/tufantunc/ssh-mcp#http-optional) before exposing it.
+
+SSH host key verification, host profiles, credentials and command approval are configured by the upstream server. Do not assume that a client supports interactive MCP approvals until you have tested it.
+
+## Project status
+
+This is an independently maintained image; it is not published by the upstream author. The builder checks stable upstream releases daily and scans the image before publication. A failed scan blocks publication. The release-specific upstream Dockerfile pins its base image, so rescanning an existing release does not update that base.
+
+For the build and publishing workflow, see [maintainer documentation](docs/maintainers.md).

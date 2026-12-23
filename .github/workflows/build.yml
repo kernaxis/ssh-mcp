@@ -63,10 +63,12 @@ jobs:
           tag="v$requested"
           release=$(gh api "repos/tufantunc/ssh-mcp/releases/tags/$tag")
           jq -e --arg tag "$tag" '.tag_name == $tag and .draft == false and .prerelease == false' <<< "$release" >/dev/null
-          echo "version=$requested" >> "$GITHUB_OUTPUT"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "latest=$([[ "$tag" == "$latest" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
-          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+          {
+            echo "version=$requested"
+            echo "tag=$tag"
+            echo "latest=$([[ "$tag" == "$latest" ]] && echo true || echo false)"
+            echo "image=ghcr.io/${GITHUB_REPOSITORY,,}"
+          } >> "$GITHUB_OUTPUT"
       - name: Checkout the upstream release
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
