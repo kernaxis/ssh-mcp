@@ -1,0 +1,192 @@
+name: Build SSH MCP image
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Stable upstream version, e.g. 2.35.0 (empty = latest)'
+        type: string
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: ssh-mcp-${{ github.event_name == 'pull_request' && github.ref || 'publication' }}
+  cancel-in-progress: false
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+  keepalive:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      # Same self-enable mechanism as kernaxis/caddy, without a bot commit.
+      - name: Keep the scheduled workflow enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${GITHUB_REPOSITORY}/actions/workflows/build.yml/enable"
+
+  build:
+    needs: ci
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REQUESTED_VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Select a stable upstream release
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          latest=$(gh api repos/tufantunc/ssh-mcp/releases/latest --jq .tag_name)
+          requested=${REQUESTED_VERSION:-$latest}
+          requested=${requested#v}
+          [[ "$requested" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo '::error::Expected a stable version X.Y.Z'; exit 1; }
+          tag="v$requested"
+          release=$(gh api "repos/tufantunc/ssh-mcp/releases/tags/$tag")
+          jq -e --arg tag "$tag" '.tag_name == $tag and .draft == false and .prerelease == false' <<< "$release" >/dev/null
+          echo "version=$requested" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "latest=$([[ "$tag" == "$latest" ]] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - name: Checkout the upstream release
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: tufantunc/ssh-mcp
+          ref: ${{ steps.version.outputs.tag }}
+          path: upstream
+          persist-credentials: false
+      - name: Record the exact upstream commit
+        id: source
+        run: echo "sha=$(git -C upstream rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Determine whether the immutable image exists
+        id: existing
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          owner=${GITHUB_REPOSITORY_OWNER,,}
+          # A new package has no pull token yet. Verify absence through the GitHub API.
+          if gh api "users/$owner/packages/container/ssh-mcp" >/dev/null 2>"$RUNNER_TEMP/package-error"; then
+            exists=$(python3 .github/scripts/registry.py "$VERSION")
+          elif grep -q 'HTTP 404' "$RUNNER_TEMP/package-error"; then
+            exists=false
+          else
+            cat "$RUNNER_TEMP/package-error" >&2
+            exit 1
+          fi
+          echo "exists=$exists" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Authenticate to GHCR
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Pull the already published candidate
+        if: steps.existing.outputs.exists == 'true'
+        env:
+          IMAGE: ${{ steps.version.outputs.image }}
+          VERSION: ${{ steps.version.outputs.version }}
+          UPSTREAM_SHA: ${{ steps.source.outputs.sha }}
+        run: |
+          set -euo pipefail
+          docker pull "$IMAGE:$VERSION"
+          [[ "$(docker image inspect --format '{{ index .Config.Labels "org.opencontainers.image.revision" }}' "$IMAGE:$VERSION")" == "$UPSTREAM_SHA" ]] || { echo '::error::Existing version does not match the upstream commit'; exit 1; }
+          docker tag "$IMAGE:$VERSION" ssh-mcp-candidate:ci
+      - name: Build a new candidate
+        if: steps.existing.outputs.exists != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ./upstream
+          file: ./upstream/Dockerfile
+          platforms: linux/amd64
+          load: true
+          pull: true
+          tags: ssh-mcp-candidate:ci
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.revision=${{ steps.source.outputs.sha }}
+            org.opencontainers.image.url=https://github.com/tufantunc/ssh-mcp
+      - name: Test HTTP and MCP
+        run: bash .github/scripts/smoke.sh ssh-mcp-candidate:ci
+      - name: Scan the exact candidate
+        uses: kernaxis/ci-actions/grype@9d6f20ba750a57b1aa1bb2a4de4e0b469e7384bf # v0.2.0
+        with:
+          image: ssh-mcp-candidate:ci
+      - name: Prepare GHCR tags
+        if: github.event_name != 'pull_request'
+        id: ghcr_tags
+        env:
+          IMAGE: ${{ steps.version.outputs.image }}
+          VERSION: ${{ steps.version.outputs.version }}
+          IS_LATEST: ${{ steps.version.outputs.latest }}
+          EXISTS: ${{ steps.existing.outputs.exists }}
+        run: |
+          set -euo pipefail
+          echo 'tags<<EOF' >> "$GITHUB_OUTPUT"
+          if [[ "$EXISTS" != true ]]; then
+            docker tag ssh-mcp-candidate:ci "$IMAGE:$VERSION"
+            printf '%s:%s\n' "$IMAGE" "$VERSION" >> "$GITHUB_OUTPUT"
+          fi
+          if [[ "$IS_LATEST" == true ]]; then
+            # Recheck just before promotion: an upstream release may have appeared during the build.
+            current=$(gh api repos/tufantunc/ssh-mcp/releases/latest --jq .tag_name)
+            [[ "$current" == "v$VERSION" ]] || { echo '::error::Upstream latest changed during this run; retry'; exit 1; }
+            docker tag ssh-mcp-candidate:ci "$IMAGE:latest"
+            printf '%s:latest\n' "$IMAGE" >> "$GITHUB_OUTPUT"
+          fi
+          echo EOF >> "$GITHUB_OUTPUT"
+      - name: Publish GHCR
+        if: github.event_name != 'pull_request' && steps.ghcr_tags.outputs.tags != ''
+        uses: kernaxis/ci-actions/publish_docker@9d6f20ba750a57b1aa1bb2a4de4e0b469e7384bf # v0.2.0
+        with:
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+          tags: ${{ steps.ghcr_tags.outputs.tags }}
+      - name: Prepare optional Docker Hub tags
+        if: github.event_name != 'pull_request'
+        id: hub
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          IS_LATEST: ${{ steps.version.outputs.latest }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          DOCKERHUB_REPOSITORY_NAME: ${{ secrets.DOCKERHUB_REPOSITORY_NAME }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$DOCKERHUB_USERNAME" && -z "$DOCKERHUB_TOKEN" ]]; then echo 'enabled=false' >> "$GITHUB_OUTPUT"; exit 0; fi
+          [[ -n "$DOCKERHUB_USERNAME" && -n "$DOCKERHUB_TOKEN" ]] || { echo '::error::Configure both Docker Hub secrets'; exit 1; }
+          image=${DOCKERHUB_REPOSITORY_NAME:-$DOCKERHUB_USERNAME/ssh-mcp}
+          [[ "$image" =~ ^[a-z0-9]+([._-][a-z0-9]+)*/[a-z0-9]+([._-][a-z0-9]+)*$ ]] || { echo '::error::Invalid Docker Hub repository name'; exit 1; }
+          docker tag ssh-mcp-candidate:ci "$image:$VERSION"
+          printf 'enabled=true\ntags<<EOF\n%s:%s\n' "$image" "$VERSION" >> "$GITHUB_OUTPUT"
+          if [[ "$IS_LATEST" == true ]]; then docker tag ssh-mcp-candidate:ci "$image:latest"; echo "$image:latest" >> "$GITHUB_OUTPUT"; fi
+          echo EOF >> "$GITHUB_OUTPUT"
+      - name: Publish Docker Hub mirror
+        if: github.event_name != 'pull_request' && steps.hub.outputs.enabled == 'true'
+        uses: kernaxis/ci-actions/publish_docker@9d6f20ba750a57b1aa1bb2a4de4e0b469e7384bf # v0.2.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          tags: ${{ steps.hub.outputs.tags }}
