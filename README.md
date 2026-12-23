@@ -10,7 +10,7 @@ The image is built from upstream stable releases using their Dockerfile. It curr
 docker pull ghcr.io/kernaxis/ssh-mcp:latest
 ```
 
-You can select a published version instead of `latest`:
+You can select a published version instead of `latest` (the example assumes this version has been published):
 
 ```bash
 docker pull ghcr.io/kernaxis/ssh-mcp:2.35.0
@@ -23,6 +23,17 @@ See [available package versions](https://github.com/kernaxis/ssh-mcp/pkgs/contai
 The image keeps upstream's entrypoint and defaults to MCP over **stdio**. It runs as UID `65532` and expects its configuration at `/home/appuser/.config/ssh-mcp/config.toml`.
 
 Create your configuration as described in the [upstream quick start](https://github.com/tufantunc/ssh-mcp#quick-start), and make it and any SSH credentials readable by UID `65532`. Upstream requires restrictive permissions: configuration directories `0700` and the configuration file `0600`. Mount configuration and keys read-only where possible. Starting without configuration allows MCP discovery but refuses host operations.
+
+For example, after preparing `config.toml` and the `ssh` directory:
+
+```bash
+docker run --rm -i \
+  -v "$PWD/config.toml:/home/appuser/.config/ssh-mcp/config.toml:ro" \
+  -v "$PWD/ssh:/home/appuser/.ssh:ro" \
+  ghcr.io/kernaxis/ssh-mcp:latest
+```
+
+Set key paths inside `config.toml` to their paths **inside the container**. These mounts do not change the host files' ownership or permissions.
 
 For remote clients, the image also supports **Streamable HTTP**. Upstream requires a bearer token in HTTP mode and listens on `127.0.0.1` by default. In Docker, access from outside the container requires an appropriate bind address, port and network configuration. The token is passed as a command-line argument in upstream's documented configuration and may be visible through process or container inspection. Put TLS and access controls in place, and consult the [upstream HTTP documentation](https://github.com/tufantunc/ssh-mcp#http-optional) before exposing it.
 
