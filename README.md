@@ -20,7 +20,7 @@ See [available package versions](https://github.com/kernaxis/ssh-mcp/pkgs/contai
 
 ## Run
 
-The image keeps upstream's entrypoint and defaults to MCP over **stdio**. It runs as UID `65532` and expects its configuration at `/home/appuser/.config/ssh-mcp/config.toml`.
+The image starts upstream's server and defaults to MCP over **stdio**. It runs as UID `65532` and expects its configuration at `/home/appuser/.config/ssh-mcp/config.toml`. The minimal runtime has no shell or package manager; OS keychain integration may depend on services not present in the image.
 
 Create your configuration as described in the [upstream quick start](https://github.com/tufantunc/ssh-mcp#quick-start), and make it and any SSH credentials readable by UID `65532`. Upstream requires restrictive permissions: configuration directories `0700` and the configuration file `0600`. Mount configuration and keys read-only where possible. Starting without configuration allows MCP discovery but refuses host operations.
 

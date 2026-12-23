@@ -4,7 +4,7 @@ image=$1
 name="ssh-mcp-smoke-${GITHUB_RUN_ID:-local}"
 token="test-token-for-ci-only-0123456789abcdef"
 trap 'docker logs "$name" 2>/dev/null || true; docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
-[[ "$(docker image inspect --format '{{.Config.User}}' "$image")" == "appuser" ]]
+[[ "$(docker image inspect --format '{{.Config.User}}' "$image")" == "65532:65532" ]]
 docker run -d --name "$name" -p 127.0.0.1::3000 "$image" \
   --transport=http --httpHost=0.0.0.0 --httpPort=3000 \
   --bearerToken="$token" --host=127.0.0.1 --user=ci >/dev/null
